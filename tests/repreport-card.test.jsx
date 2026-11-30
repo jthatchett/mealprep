@@ -19,7 +19,7 @@ describe('the RepReport card', () => {
     const t = card({ hasRepReport: true, trainingActive: true, trainingGoal: goal });
     const rr = t.indexOf('FROM REPREPORT');
     expect(rr).toBeGreaterThan(t.indexOf('MAINTENANCE · WEEK'));
-    expect(t.indexOf('Building muscle at maintenance: expect slow, steady gains.')).toBeGreaterThan(rr);
+    expect(t.indexOf('Building muscle at maintenance calories: expect slow, steady gains.')).toBeGreaterThan(rr);
     expect(t.indexOf('Training volume impact')).toBeGreaterThan(rr);
     expect(t).not.toContain('(your RepReport block)');
     expect(renderToStaticMarkup(React.createElement(PhaseCard, { dietPhases: [maint], bwLog: [], presets: presets(), week: null, estimate: null, onOpenMonth: () => {}, hasRepReport: true }))).toContain('href="https://repreport.app"');
