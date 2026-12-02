@@ -22,5 +22,6 @@ Nutrition app (React + Vite, single `src/App.jsx`, Supabase via plain `fetch`). 
 - No tables. Explain a comparison as one person's example with real numbers, in short prose or a list.
 - Show a worked example (or a mockup for anything on screen) first, then ask for one decision at a time.
 - Give your pick with a one-line reason, and say where each number comes from: research, coaching practice, or your own guess.
+- **Training and nutrition questions:** lead with the verdict. Label each claim research (strong / moderate / weak, with a named source), coaching practice, or your own guess, and say where evidence is missing or points the other way. Give the reasons for and against in terms of the owner's own plan and logs, then your pick and what would change it. End with the one question that decides whether it matters.
 - Ask in chat, not in multiple-choice dialogs.
 - A proposal isn't agreed until the owner says so. Raise an unanswered question once more, then drop it.

@@ -4850,7 +4850,7 @@ function goalCheck(goal, phase) {
   // no pace here: both apps show it beside your actual pace (owner's call, Nov 2026)
   if (phase?.type === "deficit") where = ` on a ${phase.kind === "minicut" ? "mini-cut" : "cut"}`;
   else if (phase?.type === "surplus") where = " on a bulk";
-  else if (phase?.type === "maintenance") where = " at maintenance";
+  else if (phase?.type === "maintenance") where = " at maintenance calories";
   const recomp = phase?.type === "maintenance" && g !== "strength" && growing;
   const summary = `${what}${where}${recomp ? ": expect slow, steady gains" : ""}.`;
   const conflicts = [];
