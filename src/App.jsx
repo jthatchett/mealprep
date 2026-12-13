@@ -4447,19 +4447,34 @@ function IntakeWarning({ c, phase, presets, dietPhases, bwLog, planStore, target
   );
 }
 
-// The week a maintenance catch-up would start: what it is and what to
-// expect, before anything changes. OK applies it; or hold where you are.
+// The week a maintenance catch-up would start, before anything changes: two
+// equal choices side by side, each with its calories, and the same button,
+// so neither reads as the default (owner's design, Dec 2026). "Get back"
+// applies the catch-up; "Stay" makes today's weight the one to hold, and the
+// check-in then applies plain maintenance (the estimate).
 function CatchUpProposal({ c, onAccept, onHoldCurrent }) {
   const [busy, setBusy] = useState(false);
-  const copy = catchUpCopy(c.hold, c.suggestion.cal);
+  const h = c.hold, under = h.gapLb < 0;
+  const lbWeek = Math.abs((h.ratePct / 100) * h.now).toFixed(1);
+  const stayCal = c.estimate != null ? Number(c.estimate) : null;
+  const fmt = (n) => Math.round(Number(n)).toLocaleString("en-US");
+  const tile = (title, cal, lines, onClick) => (
+    <div style={{ flex: 1, background: panel2, border: `1px solid ${line}`, borderRadius: 10, padding: 12, display: "flex", flexDirection: "column" }}>
+      <div style={{ fontSize: 14, fontWeight: 700 }}>{title}</div>
+      {cal != null && <div style={{ fontSize: 24, fontWeight: 800, marginTop: 6 }}>{fmt(cal)}</div>}
+      {cal != null && <div style={{ color: dim, fontSize: 12 }}>kcal / day</div>}
+      <div style={{ color: dim, fontSize: 12, marginTop: 6, lineHeight: 1.4, flex: 1 }}>{lines.map((l, i) => <div key={i}>{l}</div>)}</div>
+      <button style={{ ...S.ghostBtn, width: "100%", marginTop: 10, fontWeight: 700 }} disabled={busy} onClick={onClick}>Choose</button>
+    </div>
+  );
   return (
     <div style={S.ciCard}>
       <div style={S.ciKicker}>WEEKLY CHECK-IN</div>
-      <div style={{ ...S.ciLine, fontSize: 15, fontWeight: 700, marginTop: 6 }}>{copy.title}</div>
-      <div style={S.ciSub}>{copy.context} {copy.body}</div>
-      <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-        <button style={{ ...S.primaryBtn, flex: 1 }} disabled={busy} onClick={async () => { setBusy(true); await onAccept(); setBusy(false); }}>OK</button>
-        <button style={{ ...S.ghostBtn, flex: 1 }} disabled={busy} onClick={onHoldCurrent}>Stay at {c.hold.now.toFixed(1)} lb</button>
+      <div style={{ ...S.ciLine, fontSize: 15, fontWeight: 700, marginTop: 6 }}>You're {Math.abs(h.gapLb).toFixed(1)} lb {under ? "under" : "over"} {h.anchor.toFixed(1)} lb</div>
+      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        {tile(`Get back to ${h.anchor.toFixed(1)}`, c.suggestion.cal, [`≈${lbWeek} lb a week`],
+          async () => { setBusy(true); await onAccept(); setBusy(false); })}
+        {tile(`Stay at ${h.now.toFixed(1)}`, stayCal, ["your maintenance", `${h.now.toFixed(1)} becomes the weight to hold`], onHoldCurrent)}
       </div>
     </div>
   );
