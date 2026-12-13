@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Catch-up card mockups</title>
+<style>
+  body{margin:0;background:#0d1011;color:#e8efe9;font:14px/1.4 -apple-system,system-ui,sans-serif;padding:20px}
+  .wrap{display:flex;flex-wrap:wrap;gap:28px;justify-content:center}
+  .col{width:380px}
+  h2{font-size:12px;letter-spacing:1.5px;color:#7d8a85;font-weight:700;margin:0 0 8px}
+  .note{color:#7d8a85;font-size:12px;margin-top:8px;line-height:1.45}
+  .card{background:#15191a;border:1px solid #46e6a0;border-radius:12px;padding:14px}
+  .kick{font-size:11px;letter-spacing:1.5px;color:#46e6a0;font-weight:700}
+  .title{font-size:15px;font-weight:700;margin:6px 0 4px}
+  .sub{color:#7d8a85;font-size:12px;line-height:1.45}
+  .row{display:flex;gap:8px;margin-top:12px}
+  .btn{flex:1;border-radius:8px;padding:11px;text-align:center;font-weight:700;font-size:14px}
+  .pri{background:#46e6a0;color:#0d1011}
+  .gho{border:1px solid #2a3133;color:#e8efe9;font-weight:500}
+  .big{display:flex;align-items:baseline;gap:10px;margin:8px 0 6px}
+  .was{font-size:22px;font-weight:700;color:#7d8a85;text-decoration:line-through}
+  .arrow{color:#7d8a85;font-size:18px}
+  .now{font-size:34px;font-weight:800;color:#f5a742}
+  .unit{color:#7d8a85}
+  .chip{display:inline-block;background:#2a2418;color:#f5a742;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
+  .opt{flex:1;background:#1c2123;border:1px solid #2a3133;border-radius:10px;padding:12px}
+  .opt.sel{border-color:#46e6a0}
+  .opt .h{font-weight:700;font-size:14px}
+  .opt .n{font-size:24px;font-weight:800;margin:6px 0 0}
+  .opt .k{color:#7d8a85;font-size:12px}
+  .opt .d{color:#7d8a85;font-size:12px;margin-top:6px;line-height:1.4}
+  .opt .go{margin-top:10px;border-radius:8px;padding:8px;text-align:center;font-weight:700;font-size:13px}
+  b.t{color:#e8efe9;font-weight:600}
+</style></head><body>
+<div class="wrap">
+
+<div class="col">
+  <h2>NOW</h2>
+  <div class="card">
+    <div class="kick">WEEKLY CHECK-IN</div>
+    <div class="title">You're 3.0 lb over your maintenance weight</div>
+    <div class="sub">Maintenance holds your first full week of weigh-ins (Oct 10–16): 162.2 lb. You're at 165.3 now. To get back: about 2,230 calories a day (190 under maintenance, ≈0.4 lb a week).</div>
+    <div class="row"><div class="btn pri">OK</div><div class="btn gho">Stay at 165.3 lb</div></div>
+  </div>
+  <div class="note">57 words. "OK" doesn't say what it does, and "Stay at" doesn't show its calories, so you can't compare the two.</div>
+</div>
+
+<div class="col">
+  <h2>A · NUMBER FIRST (like the normal check-in)</h2>
+  <div class="card">
+    <div class="kick">WEEKLY CHECK-IN</div>
+    <div class="big"><span class="was">2,490</span><span class="arrow">→</span><span class="now">2,230</span><span class="unit">kcal</span></div>
+    <span class="chip">▲ 3.0 lb over 162.2</span>
+    <div class="sub" style="margin-top:8px">Back to <b class="t">162.2 lb</b> in about 2 months, ≈0.4 lb a week.</div>
+    <div class="row"><div class="btn pri">Get back to 162.2</div><div class="btn gho">Stay at 165.3 · 2,417</div></div>
+  </div>
+  <div class="note">Same look as every other week, with only the change in calories and why. Stay's calories go on its button.</div>
+</div>
+
+<div class="col">
+  <h2>B · TWO CHOICES SIDE BY SIDE</h2>
+  <div class="card">
+    <div class="kick">WEEKLY CHECK-IN</div>
+    <div class="title">You're 3.0 lb over 162.2 lb</div>
+    <div class="row" style="margin-top:10px">
+      <div class="opt">
+        <div class="h">Get back to 162.2</div>
+        <div class="n">2,230</div><div class="k">kcal / day</div>
+        <div class="d">≈0.4 lb a week<br>about 2 months</div>
+        <div class="go pri">Choose</div>
+      </div>
+      <div class="opt">
+        <div class="h">Stay at 165.3</div>
+        <div class="n">2,417</div><div class="k">kcal / day</div>
+        <div class="d">your maintenance<br>165.3 becomes the weight to hold</div>
+        <div class="go gho" style="border:1px solid #2a3133">Choose</div>
+      </div>
+    </div>
+  </div>
+  <div class="note">The choice is the card: same layout for both, calories as the headline, nothing chosen until you tap.</div>
+</div>
+
+</div></body></html>
