@@ -1389,6 +1389,23 @@ const EST_FIRST_MAX_STEP = Infinity;
 // number sticks). (Owner's choice, Dec 2026: the 30% step left the target
 // ~300 under a flat intake of ~2,700 for weeks.)
 const EST_FLAT_LB_PER_WEEK = 0.25;
+const EST_FLAT_MIN_DAYS = 14;          // …and only from 14+ days of data: a week's line is too noisy
+// After you change how much you eat, the scale steps 1–3 lb on water,
+// glycogen and food in the gut within 1–2 weeks, and a line through that step
+// reads as fat gained or lost. So when a week's logged average moves 200+ kcal
+// from the 2 weeks before, the estimate leaves that week and the next out and
+// reads only from after them (owner's choice, Dec 2026, over a trigger on
+// target changes, which a check-in's own correction set off again and froze).
+// A shorter window needs proportionally fewer days (10 logged and 8 weigh-ins
+// per 21), and at least 7 days. A week with under 4 fully logged days can't
+// show whether your eating changed, so that check-in pauses: the estimate
+// stays (owner's choice, Dec 2026). 200 kcal, 14 days and the 7-day floor
+// are the app's choice.
+const INTAKE_SHIFT_KCAL = 200;
+const INTAKE_SHIFT_SKIP_DAYS = 14;
+const INTAKE_WEEK_MIN_DAYS = 4;        // fully logged days a week needs to be read (and to pause below it)
+const INTAKE_BEFORE_MIN_DAYS = 7;      // …and the 2 weeks before it, to compare against
+const EST_MIN_WINDOW_DAYS = 7;
 const FIRST_CHECKIN_MAX_CHANGE = 300; // that week's calories still move at most ±300
 // How far a check-in may move calories. At maintenance there's no weekly step
 // (owner's choice, Nov 2026): the estimate from your data is already trusted
@@ -1444,6 +1461,13 @@ function slopePerDay(daily, start, end) {
   return den ? num / den : null;
 }
 
+// Data a window of `days` needs: 10 logged days, 8 weigh-ins and 14 days
+// of weight line per 21, in proportion.
+const estimateMinimums = (days) => {
+  const k = Math.min(days, EST_WINDOW_DAYS) / EST_WINDOW_DAYS;
+  return { included: Math.ceil(EST_MIN_INCLUDED * k), weighIns: Math.ceil(EST_MIN_WEIGHINS * k), covered: Math.ceil(14 * k) };
+};
+
 // Which days count: an explicit choice wins; otherwise a day counts if
 // anything was logged. intakeByDate: { iso: kcal }, statusByDate: { iso: bool }
 function dayIncluded(iso, intakeByDate, statusByDate) {
@@ -1451,13 +1475,44 @@ function dayIncluded(iso, intakeByDate, statusByDate) {
   return (intakeByDate[iso] || 0) > 0;
 }
 
+// Average logged calories over counted days from `from` to `to`.
+function loggedAverage(intakeByDate, statusByDate, from, to) {
+  const v = [];
+  for (let d = from; d <= to; d = addDaysISO(d, 1)) if (dayIncluded(d, intakeByDate, statusByDate)) v.push(intakeByDate[d]);
+  return { days: v.length, avg: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null };
+}
+// Did your eating change in the week before `monday`? Its logged average
+// against the 2 weeks before that, each with enough logged days.
+function intakeShift({ intakeByDate, statusByDate, monday }) {
+  const week = loggedAverage(intakeByDate, statusByDate, addDaysISO(monday, -7), addDaysISO(monday, -1));
+  const before = loggedAverage(intakeByDate, statusByDate, addDaysISO(monday, -21), addDaysISO(monday, -8));
+  const shifted = week.days >= INTAKE_WEEK_MIN_DAYS && before.days >= INTAKE_BEFORE_MIN_DAYS
+    && Math.abs(week.avg - before.avg) >= INTAKE_SHIFT_KCAL;
+  return { week, before, shifted };
+}
+// Where the estimate's data may start: after the latest change in what you
+// ate (the week it showed in and the next are left out), or null. Checked at
+// each Monday recent enough to matter; worked out from the log as it stands,
+// so fixing a day's log fixes this too.
+function estimateWindowStart({ intakeByDate, statusByDate, today }) {
+  const earliest = addDaysISO(today, -(EST_WINDOW_DAYS + INTAKE_SHIFT_SKIP_DAYS - 7));
+  for (let m = mondayOf(today); m > earliest; m = addDaysISO(m, -7)) {
+    const s = intakeShift({ intakeByDate, statusByDate, monday: m });
+    if (s.shifted) return { from: addDaysISO(m, INTAKE_SHIFT_SKIP_DAYS - 7), changedFrom: addDaysISO(m, -7), was: Math.round(s.before.avg), now: Math.round(s.week.avg) };
+  }
+  return null;
+}
+
 // Unsmoothed estimate from the last 21 days (ending yesterday — today
-// isn't over): average intake on counted days, minus the energy of the
-// weight change (straight-line rate through the window's weights).
-// raw = null when there isn't enough data yet.
-function rawMaintenance({ log, intakeByDate, statusByDate, today }) {
+// isn't over), or from `from` if later (after a change in what you ate):
+// average intake on counted days, minus the energy of the weight change
+// (straight-line rate through the window's weights).
+// raw = null when there isn't enough data yet, or `paused` when the last
+// 7 days have too few fully logged days to tell what changed.
+function rawMaintenance({ log, intakeByDate, statusByDate, today, from = null }) {
   const end = addDaysISO(today, -1);
-  const start = addDaysISO(end, -(EST_WINDOW_DAYS - 1));
+  let start = addDaysISO(end, -(EST_WINDOW_DAYS - 1));
+  if (from && from > start) start = from;
   const days = [];
   for (let d = start; d <= end; d = addDaysISO(d, 1)) days.push(d);
   const included = days.filter((d) => dayIncluded(d, intakeByDate, statusByDate));
@@ -1465,9 +1520,14 @@ function rawMaintenance({ log, intakeByDate, statusByDate, today }) {
   const daily = dailyWeights(log, end);
   const covered = days.filter((d) => daily[d] != null).length;
   const trend = trendSeries(log, end);
-  const base = { includedDays: included.length, weighInDays: weighIns, trendWeight: trend[end] ?? null };
-  const lbPerDay = covered >= 14 ? slopePerDay(daily, start, end) : null;
-  if (included.length < EST_MIN_INCLUDED || weighIns < EST_MIN_WEIGHINS || lbPerDay == null) return { ...base, raw: null };
+  const windowDays = days.length;
+  const need = estimateMinimums(windowDays);
+  const lastWeek = days.filter((d) => d >= addDaysISO(end, -6)).filter((d) => dayIncluded(d, intakeByDate, statusByDate)).length;
+  const base = { includedDays: included.length, weighInDays: weighIns, trendWeight: trend[end] ?? null, windowDays, windowStart: start, need, lastWeekDays: lastWeek };
+  if (windowDays < EST_MIN_WINDOW_DAYS) return { ...base, raw: null };
+  if (lastWeek < INTAKE_WEEK_MIN_DAYS) return { ...base, raw: null, paused: true };
+  const lbPerDay = covered >= need.covered ? slopePerDay(daily, start, end) : null;
+  if (included.length < need.included || weighIns < need.weighIns || lbPerDay == null) return { ...base, raw: null };
   const avgIntake = included.reduce((s, d) => s + intakeByDate[d], 0) / included.length;
   return { ...base, raw: avgIntake - lbPerDay * KCAL_PER_LB, avgIntake, lbPerWeek: lbPerDay * 7 };
 }
@@ -1498,7 +1558,8 @@ function estimateAgrees(last, prior, raw) {
 function estimateStep({ firstData, last, prior, raw }) {
   if (raw?.raw == null || prior == null) return null;
   if (firstData) return "first";
-  if (last?.action !== "adjust" && raw.lbPerWeek != null && Math.abs(raw.lbPerWeek) <= EST_FLAT_LB_PER_WEEK) return "flat";
+  if (last?.action !== "adjust" && raw.lbPerWeek != null && Math.abs(raw.lbPerWeek) <= EST_FLAT_LB_PER_WEEK
+    && (raw.windowDays ?? EST_WINDOW_DAYS) >= EST_FLAT_MIN_DAYS) return "flat";
   return estimateAgrees(last, prior, raw.raw) ? "agree" : null;
 }
 // Calories above (or below) maintenance that a phase's target pace needs.
@@ -3317,7 +3378,9 @@ export default function App() {
     const last = [...sorted].reverse().find((c) => c.week_start < weekStart) || null;
     const startingGuess = maint && !maint.example ? Number(maint.target.cal) || null : null;
     const prior = last ? Number(last.estimate) : startingGuess;
-    const raw = rawMaintenance({ log: bwLog, intakeByDate, statusByDate, today });
+    // after a change in what you ate, the estimate reads only from after it settles
+    const window = estimateWindowStart({ intakeByDate, statusByDate, today });
+    const raw = rawMaintenance({ log: bwLog, intakeByDate, statusByDate, today, from: window?.from || null });
     // no starting guess (example targets): the first real estimate stands as is
     // first data-based estimate replacing a starting guess: a bigger step (EST_FIRST_STEP);
     // otherwise faster when last week's data pointed the same way (EST_STEP_AGREE)
@@ -3340,7 +3403,7 @@ export default function App() {
     // shown on the phase card: the latest check-in's estimate, else the starting guess
     const shown = thisWeek || last;
     return {
-      today, weekStart, firstData, intakeByDate, statusByDate, raw, estimate, prior, agrees, flat, startingGuess, weightLb, ratePct, grounded, hold,
+      today, weekStart, firstData, intakeByDate, statusByDate, raw, window, estimate, prior, agrees, flat, startingGuess, weightLb, ratePct, grounded, hold,
       // the estimate the saved targets rest on (recorded, never this week's unapplied one)
       basis: estimateBasis({ checkins: sorted, maintenance: maint }),
       actualPct: wk.ready ? wk.pctPerWeek : null, followed, suggestion, thisWeek, last,
@@ -4572,6 +4635,7 @@ function AutoCheckinNotice({ c, phases = [], onReason }) {
               : holdsAt ? <><b style={{ color: text, fontWeight: 600 }}>{fmt(now)} kcal</b> holds you at <b style={{ color: text, fontWeight: 600 }}>{Number(holdsAt).toFixed(1)} {WEIGHT_UNIT}</b>.</>
               : `${fmt(now)} kcal is your maintenance.`}
           </div>
+          {c.weekStart === ck.week_start && estimateWindowNote(c) && <div style={S.ciSub}>{estimateWindowNote(c)}</div>}
           {open === "reasons" && (
             <div style={{ marginTop: 10 }}>
               {reasons.includes("log") && <button style={S.ciReason} disabled={busy} onClick={() => pick("log")}><b>My log was incomplete</b><div style={{ color: dim, fontSize: 12, marginTop: 2 }}>Fix last week's days; the check-in runs again from them.</div></button>}
@@ -4605,6 +4669,24 @@ function AutoCheckinNotice({ c, phases = [], onReason }) {
   );
 }
 
+// Why this week's estimate came from fewer days, or stayed: a pause (too
+// few logged days last week) or the weeks after a change in what you ate.
+function estimateWindowNote(c) {
+  if (!c?.raw) return null;
+  const fmt = (n) => Math.round(Number(n)).toLocaleString("en-US");
+  const est = fmt(c.estimate);
+  if (c.raw.paused) {
+    const n = c.raw.lastWeekDays;
+    return `Last week had ${n === 0 ? "no" : `only ${n}`} fully logged day${n === 1 ? "" : "s"}, too few to tell whether your eating changed, so your maintenance estimate stays at ${est} this week. Logging 4 or more days lets next week's check-in update it.`;
+  }
+  const w = c.window;
+  if (!w || w.from <= addDaysISO(c.today, -EST_WINDOW_DAYS)) return null;
+  const change = `Your eating changed the week of ${shortDate(w.changedFrom)} (${fmt(w.was)} to ${fmt(w.now)} kcal a day).`;
+  return c.raw.raw == null
+    ? `${change} The scale takes 1–2 weeks to settle after a change like that, so your maintenance estimate stays at ${est} and starts again from ${shortDate(w.from)}.`
+    : `${change} The scale takes 1–2 weeks to settle after that, so this reads only the ${c.raw.windowDays} days since ${shortDate(w.from)}.`;
+}
+
 function CheckInCard({ c, onToggleDay, onComplete, startShowDays = false }) {
   const [adjusting, setAdjusting] = useState(false);
   const [edit, setEdit] = useState(null);
@@ -4615,8 +4697,10 @@ function CheckInCard({ c, onToggleDay, onComplete, startShowDays = false }) {
   const days = Array.from({ length: 7 }, (_, i) => addDaysISO(c.today, -(i + 1)));
   const logged = days.filter((d) => (c.intakeByDate[d] || 0) > 0);
   const empty = days.length - logged.length;
-  const needDays = Math.max(0, EST_MIN_INCLUDED - c.raw.includedDays);
-  const needWeigh = Math.max(0, EST_MIN_WEIGHINS - c.raw.weighInDays);
+  const need = c.raw.need || estimateMinimums(EST_WINDOW_DAYS);
+  const needDays = Math.max(0, need.included - c.raw.includedDays);
+  const needWeigh = Math.max(0, need.weighIns - c.raw.weighInDays);
+  const skip = c.window && c.window.from > addDaysISO(c.today, -EST_WINDOW_DAYS) ? c.window : null;
   const signed = (n, d = 0) => (n > 0 ? "+" : n < 0 ? "−" : "±") + Math.abs(n).toFixed(d);
   // Edit: calories are their own field (changing them is the Adjust that
   // resets the estimate); a macro edit holds them and balances (balanceMacros)
@@ -4659,12 +4743,14 @@ function CheckInCard({ c, onToggleDay, onComplete, startShowDays = false }) {
 
       {/* 2 — what the data says */}
       <div style={S.ciStep}>2 · What your data says</div>
-      {c.raw.raw == null ? (
+      {c.raw.raw == null && estimateWindowNote(c) ? (
+        <div style={S.ciLine}>{estimateWindowNote(c)}</div>
+      ) : c.raw.raw == null ? (
         <div style={S.ciLine}>
           Not enough data yet. Needs {[
             needDays ? `${needDays} more fully logged day${needDays === 1 ? "" : "s"}` : null,
             needWeigh ? `${needWeigh} more weigh-in${needWeigh === 1 ? "" : "s"}` : null,
-          ].filter(Boolean).join(" and ") || "a few more days of data"} in the last 3 weeks.
+          ].filter(Boolean).join(" and ") || "a few more days of data"} {skip ? `since ${shortDate(skip.from)}` : "in the last 3 weeks"}.
           <div style={S.ciSub}>Maintenance estimate stays at <b>{Math.round(c.estimate).toLocaleString()} kcal</b> ({c.last ? "last week's" : "your starting guess"}).</div>
         </div>
       ) : (
@@ -4673,7 +4759,7 @@ function CheckInCard({ c, onToggleDay, onComplete, startShowDays = false }) {
           {c.prior != null
             ? <><span style={{ color: dim }}>{Math.round(c.prior).toLocaleString()} →</span> <b>{Math.round(c.estimate).toLocaleString()} kcal</b> <span style={{ color: dim }}>({signed(c.estimate - c.prior)})</span></>
             : <b>{Math.round(c.estimate).toLocaleString()} kcal</b>}
-          <div style={S.ciSub}>From what you ate and how your weight moved over the last 3 weeks. {c.firstData
+          <div style={S.ciSub}>{skip ? `${estimateWindowNote(c)} ` : "From what you ate and how your weight moved over the last 3 weeks. "}{c.firstData
             ? "Your first estimate from your own data, so it replaces the starting guess; after this it moves a little each week."
             : c.flat
             ? "Your weight held steady, so this is mostly what you ate, and it replaces last week's estimate in full."
@@ -9797,6 +9883,7 @@ function Style() {
 
 // Named exports for the tests (tests/): the real functions and components, never copies.
 export {
+  intakeShift, estimateWindowStart, estimateMinimums, estimateWindowNote,
   rawMaintenance, nextEstimate, estimateAgrees, estimateStep, EST_FLAT_LB_PER_WEEK,
   calVsMaintenance, intakeVsTarget, intakeWarning, IntakeWarning, alignPhaseTargets, PhaseCard, planStatus, behindOptions, behindText, checkinMaxChange, catchUpCopy, CatchUpProposal, checkinReasons, resolveCheckinReason, cantEatMinKcal, maintenanceHold, holdStartWeight, weightStatus, paceWaitingText, settleNote, AutoCheckinNotice, phaseWeights, paceVerdict, weightTrend, fatMinG, macroKcal, fitMacros, balanceMacros, checkMacros, phaseCalTarget, presetRatePct, realignPresets,
   phaseStartUpdate, shiftForRate, estimateBasis, checkinOutcome, splitMacros, suggestTargets, paceKcal,
