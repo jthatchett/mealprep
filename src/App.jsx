@@ -1381,6 +1381,14 @@ const CHECKIN_MAX_CHANGE = 250;       // a check-in moves daily calories at most
 // Nov 2026, over a 60% step). Later check-ins use the steps above.
 const EST_FIRST_STEP = 1;
 const EST_FIRST_MAX_STEP = Infinity;
+// Weight holding flat (the 3-week line within ±0.25 lb a week): the reading
+// is then almost all your logged intake (the weight term is at most ~±125
+// kcal, about logging error), which a water swing can't fool, so it replaces
+// the estimate in full. A moving weight still gets the steps above, since a
+// 1–3 lb water step reads as fat there. Not the week after an Adjust (your
+// number sticks). (Owner's choice, Dec 2026: the 30% step left the target
+// ~300 under a flat intake of ~2,700 for weeks.)
+const EST_FLAT_LB_PER_WEEK = 0.25;
 const FIRST_CHECKIN_MAX_CHANGE = 300; // that week's calories still move at most ±300
 // How far a check-in may move calories. At maintenance there's no weekly step
 // (owner's choice, Nov 2026): the estimate from your data is already trusted
@@ -1467,10 +1475,11 @@ function rawMaintenance({ log, intakeByDate, statusByDate, today }) {
 // This check-in's estimate: move part of the way from the last one (or the
 // starting guess) toward the new data, capped per week.
 // step: "first" (first data-based check-in after a starting guess),
+// "flat" (weight holding: the data replaces the estimate in full),
 // "agree" (last week's data pointed the same way), or normal.
 function nextEstimate(prior, raw, step = null) {
   if (raw == null) return prior;
-  const [k, cap] = step === "first" ? [EST_FIRST_STEP, EST_FIRST_MAX_STEP]
+  const [k, cap] = step === "first" || step === "flat" ? [EST_FIRST_STEP, EST_FIRST_MAX_STEP]
     : step === "agree" ? [EST_STEP_AGREE, EST_MAX_STEP_AGREE]
     : [EST_STEP, EST_MAX_STEP];
   const move = Math.max(-cap, Math.min(cap, k * (raw - prior)));
@@ -1483,6 +1492,14 @@ function estimateAgrees(last, prior, raw) {
   if (!last || last.action === "adjust" || last.estimate_raw == null || raw == null || prior == null) return false;
   const was = Number(last.estimate_raw) - Number(last.estimate), now = raw - prior;
   return Math.abs(was) >= 1 && Math.abs(now) >= 1 && Math.sign(was) === Math.sign(now);
+}
+// Which step this check-in's estimate takes. raw: rawMaintenance's result.
+// "first" > "flat" > "agree" > null (the normal 30%).
+function estimateStep({ firstData, last, prior, raw }) {
+  if (raw?.raw == null || prior == null) return null;
+  if (firstData) return "first";
+  if (last?.action !== "adjust" && raw.lbPerWeek != null && Math.abs(raw.lbPerWeek) <= EST_FLAT_LB_PER_WEEK) return "flat";
+  return estimateAgrees(last, prior, raw.raw) ? "agree" : null;
 }
 // Calories above (or below) maintenance that a phase's target pace needs.
 const paceKcal = (ratePctPerWeek, weightLb) => (weightLb ? ((ratePctPerWeek / 100) * weightLb * KCAL_PER_LB) / 7 : 0);
@@ -3305,8 +3322,9 @@ export default function App() {
     // first data-based estimate replacing a starting guess: a bigger step (EST_FIRST_STEP);
     // otherwise faster when last week's data pointed the same way (EST_STEP_AGREE)
     const firstData = prior != null && raw.raw != null && !sorted.some((c) => c.week_start < weekStart && c.estimate_raw != null);
-    const agrees = !firstData && estimateAgrees(last, prior, raw.raw);
-    const estimate = prior != null ? nextEstimate(prior, raw.raw, firstData ? "first" : agrees ? "agree" : null) : raw.raw;
+    const step = estimateStep({ firstData, last, prior, raw });
+    const agrees = step === "agree", flat = step === "flat";
+    const estimate = prior != null ? nextEstimate(prior, raw.raw, step) : raw.raw;
     const latest = (bwLog || []).length ? Number(bwLog[bwLog.length - 1].weight) : null;
     const weightLb = raw.trendWeight ?? latest;
     const wk = weightTrend(bwLog, today);
@@ -3322,7 +3340,7 @@ export default function App() {
     // shown on the phase card: the latest check-in's estimate, else the starting guess
     const shown = thisWeek || last;
     return {
-      today, weekStart, firstData, intakeByDate, statusByDate, raw, estimate, prior, agrees, startingGuess, weightLb, ratePct, grounded, hold,
+      today, weekStart, firstData, intakeByDate, statusByDate, raw, estimate, prior, agrees, flat, startingGuess, weightLb, ratePct, grounded, hold,
       // the estimate the saved targets rest on (recorded, never this week's unapplied one)
       basis: estimateBasis({ checkins: sorted, maintenance: maint }),
       actualPct: wk.ready ? wk.pctPerWeek : null, followed, suggestion, thisWeek, last,
@@ -4657,6 +4675,8 @@ function CheckInCard({ c, onToggleDay, onComplete, startShowDays = false }) {
             : <b>{Math.round(c.estimate).toLocaleString()} kcal</b>}
           <div style={S.ciSub}>From what you ate and how your weight moved over the last 3 weeks. {c.firstData
             ? "Your first estimate from your own data, so it replaces the starting guess; after this it moves a little each week."
+            : c.flat
+            ? "Your weight held steady, so this is mostly what you ate, and it replaces last week's estimate in full."
             : c.agrees
             ? "It moved further than usual because last week's data pointed the same way."
             : "It moves a little each week, so one odd stretch (like a water-weight jump) can't swing it."}</div>
@@ -9777,6 +9797,7 @@ function Style() {
 
 // Named exports for the tests (tests/): the real functions and components, never copies.
 export {
+  rawMaintenance, nextEstimate, estimateAgrees, estimateStep, EST_FLAT_LB_PER_WEEK,
   calVsMaintenance, intakeVsTarget, intakeWarning, IntakeWarning, alignPhaseTargets, PhaseCard, planStatus, behindOptions, behindText, checkinMaxChange, catchUpCopy, CatchUpProposal, checkinReasons, resolveCheckinReason, cantEatMinKcal, maintenanceHold, holdStartWeight, weightStatus, paceWaitingText, settleNote, AutoCheckinNotice, phaseWeights, paceVerdict, weightTrend, fatMinG, macroKcal, fitMacros, balanceMacros, checkMacros, phaseCalTarget, presetRatePct, realignPresets,
   phaseStartUpdate, shiftForRate, estimateBasis, checkinOutcome, splitMacros, suggestTargets, paceKcal,
   checkPhaseRate, defaultRatePct, phaseRatePct, presetsAsOf, phaseOnDate, dietPhaseContext, volumeImpactPct,
