@@ -1406,6 +1406,12 @@ const INTAKE_SHIFT_SKIP_DAYS = 14;
 const INTAKE_WEEK_MIN_DAYS = 4;        // fully logged days a week needs to be read (and to pause below it)
 const INTAKE_BEFORE_MIN_DAYS = 7;      // …and the 2 weeks before it, to compare against
 const EST_MIN_WINDOW_DAYS = 7;
+// Days of food log the check-in loads. estimateWindowStart looks for a change
+// back as far as it can still matter (the 21-day window plus the week left
+// out after the change), and spotting one compares that week with the 2
+// before it (3 weeks): 21 + 7 + 21 = 49. With 35, a change dropped out of
+// view in its 5th week and the water weight after it was read as fat.
+const INTAKE_LOAD_DAYS = EST_WINDOW_DAYS + (INTAKE_SHIFT_SKIP_DAYS - 7) + 21;
 const FIRST_CHECKIN_MAX_CHANGE = 300; // that week's calories still move at most ±300
 // How far a check-in may move calories. At maintenance there's no weekly step
 // (owner's choice, Nov 2026): the estimate from your data is already trusted
@@ -1883,13 +1889,21 @@ function targetsFromMaintenance(preset, maintenance, weightLb) {
 }
 
 
+// In pages: Supabase returns at most 1,000 rows a request by default and
+// drops the rest without an error, and 7 weeks at 20+ foods a day is more.
+const INTAKE_PAGE_ROWS = 500;
 async function sbLoadIntakeRange(session, from, to) {
-  const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/intake_log?select=date,qty,cal,p&user_id=eq.${session.user.id}&date=gte.${from}&date=lte.${to}`,
-    { headers: sbHeaders(session) }
-  );
-  if (!res.ok) throw new Error("Failed to load food log: " + res.status);
-  return res.json();
+  const rows = [];
+  for (;;) {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/intake_log?select=date,qty,cal,p&user_id=eq.${session.user.id}&date=gte.${from}&date=lte.${to}&order=id.asc&limit=${INTAKE_PAGE_ROWS}&offset=${rows.length}`,
+      { headers: sbHeaders(session) }
+    );
+    if (!res.ok) throw new Error("Failed to load food log: " + res.status);
+    const page = await res.json();
+    rows.push(...page);
+    if (page.length < INTAKE_PAGE_ROWS) return rows;
+  }
 }
 
 async function sbLoadDayStatus(session, from) {
@@ -3332,7 +3346,7 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const from = addDaysISO(todayISO(), -35);
+        const from = addDaysISO(todayISO(), -INTAKE_LOAD_DAYS);
         const [rows, status, cks] = await Promise.all([
           sbLoadIntakeRange(session, from, todayISO()),
           sbLoadDayStatus(session, from),
@@ -9961,7 +9975,7 @@ function Style() {
 
 // Named exports for the tests (tests/): the real functions and components, never copies.
 export {
-  intakeShift, estimateWindowStart, estimateMinimums, estimateWindowNote,
+  intakeShift, estimateWindowStart, estimateMinimums, estimateWindowNote, INTAKE_LOAD_DAYS, sbLoadIntakeRange,
   rawMaintenance, nextEstimate, estimateAgrees, estimateStep, EST_FLAT_LB_PER_WEEK,
   calVsMaintenance, intakeVsTarget, intakeWarning, IntakeWarning, alignPhaseTargets, PhaseCard, planStatus, behindOptions, behindText, checkinMaxChange, catchUpCopy, CatchUpProposal, checkinReasons, resolveCheckinReason, cantEatMinKcal, maintenanceHold, holdStartWeight, weightStatus, paceWaitingText, settleNote, AutoCheckinNotice, phaseWeights, paceVerdict, weightTrend, fatMinG, macroKcal, fitMacros, balanceMacros, checkMacros, phaseCalTarget, presetRatePct, realignPresets,
   phaseStartUpdate, shiftForRate, estimateBasis, checkinOutcome, splitMacros, suggestTargets, paceKcal,
