@@ -1951,6 +1951,59 @@ function validStrength(st) {
     level: changePct == null || musclesScored < 3 ? "none" : st.level, example: ex };
 }
 
+// The RepReport block's dates from the sessions actually done (owner's call,
+// Jan 2027): a week starts the day its first session is logged, and weeks
+// still to come are estimated from today at the planned pace. A straight port
+// of RepReport's blockDates; keep the two in step.
+function blockDates(p, today) {
+  const next = p.lastLogged && p.lastLogged >= today ? addDaysISO(today, 1) : today;
+  const later = (a, b) => (a > b ? a : b);
+  const weekStarts = [];
+  let cursor = p.start; // the earliest day the following week can start
+  p.sessions.forEach((w) => {
+    const span = (n) => Math.ceil((n * 7) / w.total); // days n of this week's sessions take
+    const begun = !!w.first || w.left < w.total;
+    const prev = weekStarts[weekStarts.length - 1];
+    let s = begun ? (w.first || cursor) : later(next, cursor);
+    if (prev && s < prev) s = prev;
+    weekStarts.push(s);
+    // a skipped session takes no days
+    cursor = addDaysISO(s, begun ? span(w.logged + w.left) : 7);
+    if (begun && w.left) cursor = later(cursor, addDaysISO(next, span(w.left)));
+  });
+  const d = p.deloadIdx;
+  const dw = d >= 0 ? p.sessions[d] : null;
+  return {
+    start: weekStarts[0], end: addDaysISO(cursor, -1), weekStarts,
+    deloadStart: dw ? weekStarts[d] : null,
+    deloadBegun: !!dw && (!!dw.first || dw.left < dw.total),
+  };
+}
+
+// RepReport's block progress (its blockProgress), or null when it's missing
+// (saved by an older RepReport) or malformed.
+function validProgress(p) {
+  const iso = (x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x);
+  const count = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
+  if (!p || typeof p !== "object" || !iso(p.start) || !Array.isArray(p.sessions) || !p.sessions.length) return null;
+  const ok = p.sessions.every((w) => w && Number.isInteger(w.total) && w.total > 0 && count(w.left, w.total)
+    && count(w.logged, w.total - w.left) && (w.first == null || iso(w.first)));
+  if (!ok || !Number.isInteger(p.deloadIdx) || p.deloadIdx >= p.sessions.length) return null;
+  return { start: p.start, deloadIdx: p.deloadIdx, lastLogged: iso(p.lastLogged) ? p.lastLogged : null,
+    sessions: p.sessions.map((w) => ({ total: w.total, left: w.left, logged: w.logged, first: w.first ?? null })) };
+}
+// The goal with its block's dates as of today. Without progress, the dates
+// RepReport saved stand.
+function goalAsOf(goal, today) {
+  const p = goal?.block?.progress;
+  return p ? { ...goal, block: { ...goal.block, ...blockDates(p, today) } } : goal || null;
+}
+// Which week of the block a day falls in, from 1.
+function blockWeekOn(block, iso) {
+  if (block.weekStarts) return Math.max(1, block.weekStarts.filter((d) => d <= iso).length);
+  return Math.floor(daysBetween(block.start, iso) / 7) + 1;
+}
+
 // RepReport's half of the goal check (its buildGoalStatus), or null when
 // it's missing or malformed. Labels are plain words RepReport chose.
 function validGoal(g) {
@@ -1959,7 +2012,7 @@ function validGoal(g) {
   const f = g.focus && typeof g.focus === "object" ? g.focus : {};
   const iso = (x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x);
   const b = g.block && typeof g.block === "object" && iso(g.block.start) && iso(g.block.end)
-    ? { start: g.block.start, end: g.block.end, weeks: Number.isFinite(g.block.weeks) ? g.block.weeks : null, deloadStart: iso(g.block.deloadStart) ? g.block.deloadStart : null }
+    ? { start: g.block.start, end: g.block.end, weeks: Number.isFinite(g.block.weeks) ? g.block.weeks : null, deloadStart: iso(g.block.deloadStart) ? g.block.deloadStart : null, progress: validProgress(g.block.progress) }
     : null;
   const focus = { emphasize: words(f.emphasize), primary: words(f.primary), maintain: words(f.maintain) };
   if (!focus.emphasize.length && !focus.primary.length && !focus.maintain.length) return null; // nothing to judge by
@@ -3924,7 +3977,7 @@ export default function App() {
           onClose={() => setShowMonth(false)}
           planTip={obReady && !ob.tips?.planPhase}
           onPlanTipDone={() => markOb(["tips", "planPhase"])}
-          trainingGoal={training?.active ? training.goal || null : null}
+          trainingGoal={training?.active ? goalAsOf(training.goal, todayISO()) : null}
           goalLive={training?.active && training.goal ? goalLiveOf(dietPhaseContext(dietPhases, todayISO(), bwLog), todayISO()) : null}
         />
       )}
@@ -4230,7 +4283,7 @@ function Plan({ week, setWeek, planStore, planMonday, todayWeek, planFoodsKept, 
       {coachError && <div style={S.verifyBanner}>⚠ couldn't load check-in data — {coachError}</div>}
       <PhaseCard dietPhases={dietPhases} bwLog={bwLog} onOpenMonth={onOpenMonth} presets={phases} week={todayWeek} estimate={coaching?.card} hold={coaching?.hold} onReplan={onReplan} trainingActive={training?.active} hasRepReport={!!training} deload={!!(training?.active && training.deload)}
         strength={training?.strength || null} strengthChoice={strengthChoice} weightLb={coaching?.weightLb ?? null} canSlow={!!coaching?.followed} onSlowCut={onSlowCut} onKeepStrength={onKeepStrength}
-        trainingGoal={training?.active ? training.goal || null : null} />
+        trainingGoal={training?.active ? goalAsOf(training.goal, todayISO()) : null} />
 
       <DateStrip
         selectedDate={selectedDate}
@@ -5098,7 +5151,7 @@ function dietBreakNote({ phase, today, deload, trainingGoal }) {
   if (weeks < DIET_BREAK_NOTE_WEEKS) return null;
   const d = trainingGoal?.block?.deloadStart;
   const when = deload ? " Your RepReport deload is this week."
-    : d && d > today ? ` Your next RepReport deload starts ${shortDate(d)}.` : "";
+    : d && d > today ? ` Your next RepReport deload starts about ${shortDate(d)}.` : "";
   return `This cut has run ${weeks} weeks. A 1–2 week break at maintenance is an option; studies find about the same fat loss either way.${when}`;
 }
 
@@ -5408,7 +5461,7 @@ function MonthSheet({ selectedDate, dietPhases, presets, onSelectDate, onEdit, o
               const blk = trainingGoal?.block;
               const inBlock = !!blk && iso >= blk.start && iso <= blk.end;
               const inDeload = inBlock && !!blk.deloadStart && iso >= blk.deloadStart;
-              const blockWeek = inBlock ? Math.floor(daysBetween(blk.start, iso) / 7) + 1 : null;
+              const blockWeek = inBlock ? blockWeekOn(blk, iso) : null;
               // past days dimmed, today onward bright (owner's call, Nov 2026)
               const past = iso < today;
               return (
@@ -7832,7 +7885,7 @@ function PlanPhaseTip({ block, onDone }) {
       {block && (
         <div style={{ marginTop: 10, padding: 10, borderRadius: 8, background: REPREPORT_AMBER + "14", fontSize: 12, lineHeight: 1.5 }}>
           <div style={{ color: REPREPORT_AMBER, fontWeight: 800, letterSpacing: 1, fontSize: 10, marginBottom: 2 }}>⇄ FROM REPREPORT · synced</div>
-          Your current block runs {shortDate(block.start)} – {shortDate(block.end)}{block.deloadStart ? `, light week (deload) from ${shortDate(block.deloadStart)}` : ""}. It's marked below.
+          Your current block runs {shortDate(block.start)} – about {shortDate(block.end)}{block.deloadStart ? `, light week (deload) from ${block.deloadBegun ? "" : "about "}${shortDate(block.deloadStart)}` : ""}. It's marked below.
         </div>
       )}
       <button style={{ ...S.primaryBtn, width: "100%", marginTop: 10 }} onClick={onDone}>GOT IT</button>
@@ -9975,6 +10028,7 @@ function Style() {
 
 // Named exports for the tests (tests/): the real functions and components, never copies.
 export {
+  blockDates, validGoal, goalAsOf, blockWeekOn, dietBreakNote, MonthSheet,
   intakeShift, estimateWindowStart, estimateMinimums, estimateWindowNote, INTAKE_LOAD_DAYS, sbLoadIntakeRange,
   rawMaintenance, nextEstimate, estimateAgrees, estimateStep, EST_FLAT_LB_PER_WEEK,
   calVsMaintenance, intakeVsTarget, intakeWarning, IntakeWarning, alignPhaseTargets, PhaseCard, planStatus, behindOptions, behindText, checkinMaxChange, catchUpCopy, CatchUpProposal, checkinReasons, resolveCheckinReason, cantEatMinKcal, maintenanceHold, holdStartWeight, weightStatus, paceWaitingText, settleNote, AutoCheckinNotice, phaseWeights, paceVerdict, weightTrend, fatMinG, macroKcal, fitMacros, balanceMacros, checkMacros, phaseCalTarget, presetRatePct, realignPresets,
